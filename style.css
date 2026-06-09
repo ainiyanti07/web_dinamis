@@ -1,0 +1,136 @@
+<?php
+require_once __DIR__ . '/includes/auth.php';
+require_once __DIR__ . '/config/db.php';
+$pageTitle = 'Dashboard';
+require_once __DIR__ . '/includes/header.php';
+
+$uid = userId();
+$bulan = date('Y-m');
+
+// Total pendapatan bulan ini
+$q = $conn->query("SELECT COALESCE(SUM(jumlah),0) AS total FROM pendapatan WHERE user_id=$uid AND DATE_FORMAT(tanggal,'%Y-%m')='$bulan'");
+$totalPendapatan = $q->fetch_assoc()['total'];
+
+// Total pengeluaran bulan ini
+$q = $conn->query("SELECT COALESCE(SUM(jumlah),0) AS total FROM pengeluaran WHERE user_id=$uid AND DATE_FORMAT(tanggal,'%Y-%m')='$bulan'");
+$totalPengeluaran = $q->fetch_assoc()['total'];
+
+$labaRugi = $totalPendapatan - $totalPengeluaran;
+
+// Jumlah produk
+$q = $conn->query("SELECT COUNT(*) AS n FROM produk WHERE user_id=$uid");
+$jumlahProduk = $q->fetch_assoc()['n'];
+
+// Produk stok hampir habis (stok <= stok_min)
+$stokRendah = $conn->query("SELECT nama_produk,stok,stok_min FROM produk WHERE user_id=$uid AND stok<=stok_min ORDER BY stok ASC LIMIT 5");
+
+// 5 transaksi terakhir (gabungan)
+$recentPendapatan = $conn->query("SELECT tanggal, keterangan, jumlah, 'Pendapatan' AS jenis FROM pendapatan WHERE user_id=$uid ORDER BY tanggal DESC LIMIT 5");
+$recentPengeluaran = $conn->query("SELECT tanggal, keterangan, jumlah, 'Pengeluaran' AS jenis FROM pengeluaran WHERE user_id=$uid ORDER BY tanggal DESC LIMIT 5");
+
+// Invoice belum lunas
+$invoicePending = $conn->query("SELECT COUNT(*) AS n FROM invoice WHERE user_id=$uid AND status!='lunas'");
+$jumlahInvoicePending = $invoicePending->fetch_assoc()['n'];
+?>
+
+<div class="stats-grid">
+  <div class="stat-card green">
+    <div class="stat-icon">📈</div>
+    <div>
+      <div class="stat-label">Pendapatan Bulan Ini</div>
+      <div class="stat-val"><?= rupiah($totalPendapatan) ?></div>
+    </div>
+  </div>
+  <div class="stat-card red">
+    <div class="stat-icon">📉</div>
+    <div>
+      <div class="stat-label">Pengeluaran Bulan Ini</div>
+      <div class="stat-val"><?= rupiah($totalPengeluaran) ?></div>
+    </div>
+  </div>
+  <div class="stat-card <?= $labaRugi >= 0 ? 'blue' : 'orange' ?>">
+    <div class="stat-icon"><?= $labaRugi >= 0 ? '✅' : '⚠️' ?></div>
+    <div>
+      <div class="stat-label">Laba / Rugi</div>
+      <div class="stat-val"><?= rupiah($labaRugi) ?></div>
+    </div>
+  </div>
+  <div class="stat-card blue">
+    <div class="stat-icon">📦</div>
+    <div>
+      <div class="stat-label">Total Produk</div>
+      <div class="stat-val"><?= $jumlahProduk ?> item</div>
+    </div>
+  </div>
+  <div class="stat-card orange">
+    <div class="stat-icon">🧾</div>
+    <div>
+      <div class="stat-label">Invoice Belum Lunas</div>
+      <div class="stat-val"><?= $jumlahInvoicePending ?> invoice</div>
+    </div>
+  </div>
+</div>
+
+<div style="display:grid;grid-template-columns:1fr 1fr;gap:1.25rem;flex-wrap:wrap;">
+
+  <!-- Stok Rendah -->
+  <div class="card">
+    <div class="card-title">⚠️ Stok Hampir Habis</div>
+    <?php if ($stokRendah->num_rows === 0): ?>
+      <p style="color:var(--muted);">Semua stok aman 👍</p>
+    <?php else: ?>
+    <table>
+      <thead><tr><th>Produk</th><th>Stok</th><th>Min</th></tr></thead>
+      <tbody>
+      <?php while($r = $stokRendah->fetch_assoc()): ?>
+        <tr>
+          <td><?= htmlspecialchars($r['nama_produk']) ?></td>
+          <td class="stok-low"><?= $r['stok'] ?></td>
+          <td><?= $r['stok_min'] ?></td>
+        </tr>
+      <?php endwhile; ?>
+      </tbody>
+    </table>
+    <?php endif; ?>
+    <div style="margin-top:.75rem;">
+      <a href="/financeumkm/pages/stok/index.php" class="btn btn-secondary btn-sm">Kelola Stok →</a>
+    </div>
+  </div>
+
+  <!-- Quick Links -->
+  <div class="card">
+    <div class="card-title">⚡ Aksi Cepat</div>
+    <div style="display:flex;flex-direction:column;gap:.5rem;">
+      <a href="/financeumkm/pages/pendapatan/tambah.php" class="btn btn-success">➕ Catat Pendapatan</a>
+      <a href="/financeumkm/pages/pengeluaran/tambah.php" class="btn btn-danger">➖ Catat Pengeluaran</a>
+      <a href="/financeumkm/pages/produk/tambah.php" class="btn btn-primary">📦 Tambah Produk</a>
+      <a href="/financeumkm/pages/invoice/tambah.php" class="btn btn-warn">🧾 Buat Invoice</a>
+    </div>
+  </div>
+
+</div>
+
+<!-- Transaksi Terakhir -->
+<div class="card" style="margin-top:1.25rem;">
+  <div class="card-title">🕒 Pendapatan Terakhir</div>
+  <div class="table-wrap">
+  <table>
+    <thead><tr><th>Tanggal</th><th>Keterangan</th><th>Jumlah</th></tr></thead>
+    <tbody>
+    <?php
+    $conn->query("SET @uid=$uid");
+    $rows = $conn->query("SELECT tanggal, keterangan, jumlah FROM pendapatan WHERE user_id=$uid ORDER BY tanggal DESC LIMIT 5");
+    if ($rows->num_rows === 0): ?><tr><td colspan="3" style="color:var(--muted);">Belum ada transaksi</td></tr><?php endif;
+    while($r = $rows->fetch_assoc()): ?>
+      <tr>
+        <td><?= $r['tanggal'] ?></td>
+        <td><?= htmlspecialchars($r['keterangan']) ?></td>
+        <td style="color:var(--success);font-weight:700;"><?= rupiah($r['jumlah']) ?></td>
+      </tr>
+    <?php endwhile; ?>
+    </tbody>
+  </table>
+  </div>
+</div>
+
+<?php require_once __DIR__ . '/includes/footer.php'; ?>
